@@ -75,6 +75,88 @@ struct Message: Identifiable {
     var repondue = false          // question déjà traitée
 }
 
+/// Une conversation gardée, dans la liste latérale (la plus récente d'abord).
+struct ResumeConversation: Identifiable, Equatable {
+    let id: String
+    let titre: String
+    let modifieeLe: Date?
+    let echanges: Int
+
+    init(_ e: [String: Any]) {
+        id = e["id"] as? String ?? ""
+        titre = e["titre"] as? String ?? "Conversation"
+        modifieeLe = dateISO(e["modifiee_le"] as? String)
+        echanges = e["echanges"] as? Int ?? 0
+    }
+}
+
+/// Une conversation trouvée par la recherche, avec l'extrait où le texte apparaît.
+struct ResultatConversation: Identifiable, Equatable {
+    let id: String
+    let titre: String
+    let extrait: String
+    let modifieeLe: Date?
+
+    init(_ e: [String: Any]) {
+        id = e["id"] as? String ?? ""
+        titre = e["titre"] as? String ?? "Conversation"
+        extrait = e["extrait"] as? String ?? ""
+        modifieeLe = dateISO(e["modifiee_le"] as? String)
+    }
+}
+
+/// Une tâche de ta liste (taches.py) : texte, échéance lisible (« demain à 14:00 »), faite ou non.
+struct TacheOVER: Identifiable, Equatable {
+    let id: String
+    let texte: String
+    let quand: String
+    let faite: Bool
+    let enRetard: Bool
+
+    init(_ e: [String: Any]) {
+        id = e["id"] as? String ?? ""
+        texte = e["texte"] as? String ?? ""
+        quand = e["quand"] as? String ?? ""
+        faite = e["faite"] as? Bool ?? false
+        enRetard = e["en_retard"] as? Bool ?? false
+    }
+
+    /// Pour la mise à jour immédiate (case cochée avant la confirmation du moteur).
+    var dictionnaire: [String: Any] {
+        ["id": id, "texte": texte, "quand": quand, "faite": faite, "en_retard": enRetard]
+    }
+}
+
+/// « 2026-11-30T13:18:02 » ou « 2026-11-30T13:18:02.417 » (heure locale du moteur) → Date.
+func dateISO(_ texte: String?) -> Date? {
+    guard let texte = texte else { return nil }
+    let lecteur = DateFormatter()
+    lecteur.locale = Locale(identifier: "en_US_POSIX")
+    for format in ["yyyy-MM-dd'T'HH:mm:ss.SSS", "yyyy-MM-dd'T'HH:mm:ss"] {
+        lecteur.dateFormat = format
+        if let date = lecteur.date(from: texte) { return date }
+    }
+    return nil
+}
+
+/// Date courte pour la liste : « 14:32 » aujourd'hui, « Hier », sinon « 12 nov. » (« 12 nov. 2025 » une autre année).
+func dateCourte(_ date: Date?) -> String {
+    guard let date = date else { return "" }
+    let calendrier = Calendar.current
+    let formateur = DateFormatter()
+    formateur.locale = Locale(identifier: "fr_FR")
+    if calendrier.isDateInToday(date) {
+        formateur.dateFormat = "HH:mm"
+    } else if calendrier.isDateInYesterday(date) {
+        return "Hier"
+    } else if calendrier.isDate(date, equalTo: Date(), toGranularity: .year) {
+        formateur.dateFormat = "d MMM"
+    } else {
+        formateur.dateFormat = "d MMM yyyy"
+    }
+    return formateur.string(from: date)
+}
+
 /// Couleurs du logo O.V.E.R.
 enum Palette {
     static let sarcelle = Color(red: 0x15 / 255, green: 0x60 / 255, blue: 0x6e / 255)
@@ -184,6 +266,10 @@ struct ParametresOVER {
     var masquerDock = false       // … sans icône dans le Dock tant que la fenêtre est fermée
     var demarrageSession = false
     var demarrageDiscret = true
+    var rappelTaches = true       // relance des tâches à l'heure dite, et point du jour
+    var proactifBriefing = ""     // « 08:00 » : briefing automatique à cette heure ; vide : jamais
+    var proactifRdv = 0           // minutes avant un rendez-vous ; 0 : jamais
+    var proactifPluie = false     // le matin, prévenir s'il risque de pleuvoir
     var choixBriefing = [ChoixReglage(valeur: "jamais", libelle: "jamais"),
                          ChoixReglage(valeur: "ouverture", libelle: "à chaque ouverture"),
                          ChoixReglage(valeur: "quotidien", libelle: "une fois par jour, au premier message")]
@@ -237,6 +323,10 @@ struct ParametresOVER {
         case "masquer_dock": masquerDock = valeur as? Bool ?? masquerDock
         case "demarrage_session": demarrageSession = valeur as? Bool ?? demarrageSession
         case "demarrage_discret": demarrageDiscret = valeur as? Bool ?? demarrageDiscret
+        case "rappel_taches": rappelTaches = valeur as? Bool ?? rappelTaches
+        case "proactif_briefing": proactifBriefing = valeur as? String ?? proactifBriefing
+        case "proactif_rdv": proactifRdv = (valeur as? NSNumber)?.intValue ?? proactifRdv
+        case "proactif_pluie": proactifPluie = valeur as? Bool ?? proactifPluie
         default: break
         }
     }

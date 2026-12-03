@@ -57,9 +57,9 @@ PYTHONS = {
 VERSION_COURTE = "3.12"
 
 # --- les scripts d'O.V.E.R. qui vont dans l'application (liste fixe) ------------------------------
-SCRIPTS = ["actions.py", "balises.py", "briefing.py", "cerveau.py", "demarrage.py", "ecoute.py", "identite.py",
-           "installation.py", "memoire_modele.py", "noyau.py", "parametres.py", "reglages.py", "serveur.py",
-           "voix.py", "web.py"]
+SCRIPTS = ["actions.py", "balises.py", "briefing.py", "cerveau.py", "conversations.py", "demarrage.py",
+           "documents.py", "ecoute.py", "identite.py", "installation.py", "memoire_modele.py", "noyau.py",
+           "parametres.py", "plateforme.py", "reglages.py", "serveur.py", "taches.py", "voix.py", "web.py"]
 SCRIPTS_EXCLUS = {"over_chat.py"}   # le chat dans le Terminal : pas dans l'application
 
 # Compilation de llama.cpp : la base commune des Mac Intel depuis 2013 (comme whisper.cpp).

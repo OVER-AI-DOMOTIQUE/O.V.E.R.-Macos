@@ -20,9 +20,10 @@ et extensions (« Autoriser en arrière-plan »).
 import os
 import plistlib
 import subprocess
-import sys
 
-SUR_MAC = sys.platform == "darwin"
+import plateforme
+
+SUR_MAC = plateforme.SUR_MAC
 # Application Mac (App Store, bac à sable) : c'est elle qui s'inscrit auprès de macOS (éléments de
 # connexion, SMAppService) ; aucune fiche LaunchAgents n'est écrite. serveur.py le met à True.
 GERE_PAR_APPLICATION = False

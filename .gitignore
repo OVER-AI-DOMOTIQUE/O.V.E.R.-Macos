@@ -2,7 +2,12 @@
 
 # Données personnelles d'O.V.E.R. (en mode développement, elles sont rangées dans ce dossier)
 cerveau.json
+cerveau.json.abime-*
 conversation.json
+conversations/
+taches.json
+taches.json.abime
+import/
 parametres.json
 memoire_modele.bin
 memoire_modele.json

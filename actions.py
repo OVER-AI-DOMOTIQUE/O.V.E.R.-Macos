@@ -29,13 +29,14 @@ import datetime
 import os
 import re
 import subprocess
-import sys
 import threading
 import unicodedata
 from dataclasses import dataclass, field
 from typing import List
 
-SUR_MAC = sys.platform == "darwin"
+import plateforme
+
+SUR_MAC = plateforme.SUR_MAC
 # Commandes de macOS appelées par leur chemin complet : un PATH modifié ne peut pas en glisser d'autres.
 CHEMINS_SYSTEME = {"open": "/usr/bin/open", "osascript": "/usr/bin/osascript"}
 
@@ -247,7 +248,8 @@ def action_ouvrir_app(action, signaler):
             ouverte = str((donnees or {}).get("nom") or nom.strip())
             return Resultat(True, f"{ouverte} est ouvert.", f"{ouverte} ouvert")
     if not chemin:
-        return Resultat(False, f"Je ne trouve pas d'application « {nom} » sur ce Mac.", "application introuvable")
+        return Resultat(False, f"Je ne trouve pas d'application « {nom} » sur {plateforme.CE_MACHINE}.",
+                        "application introuvable")
     ok, erreur = ouvrir(chemin)
     if not ok:
         return Resultat(False, f"Impossible d'ouvrir {nom_application(chemin)} : {erreur}", "échec")
@@ -429,6 +431,28 @@ def action_rappel(action, signaler):
     return Resultat(True, f"Rappel créé{quand} : « {texte} ».", f"rappel créé{quand}")
 
 
+AJOUTER_TACHE = None   # fourni par la session (noyau.Session.ajouter_tache) : (phrase) → (tâche, erreur)
+
+
+def phrase_de_tache(action):
+    """« 2026-12-04 14:00 | Relancer le devis » (ou dans l'autre sens) → « Relancer le devis 2026-12-04 14:00 »."""
+    morceaux = [a.replace("T", " ") if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", a.strip()) else a
+                for a in action.arguments if a.strip()]
+    dates = [m for m in morceaux if re.fullmatch(r"\s*\d{4}-\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?\s*", m)]
+    return " ".join([m for m in morceaux if m not in dates] + dates).strip()
+
+
+def action_tache(action, signaler):
+    if AJOUTER_TACHE is None:
+        return Resultat(False, "La liste de tâches n'est pas disponible.", "indisponible")
+    tache, erreur = AJOUTER_TACHE(phrase_de_tache(action))
+    if erreur:
+        return Resultat(False, erreur, "échec")
+    quand = tache.quand()
+    message = f"Tâche ajoutée à ta liste : « {tache.texte} »{' pour ' + quand if quand else ''}."
+    return Resultat(True, message, f"tâche ajoutée{' pour ' + quand if quand else ''}")
+
+
 # Le catalogue : fonction, confirmation, mots attendus dans le message de l'utilisateur,
 # et la description donnée au modèle.
 CATALOGUE = {
@@ -439,6 +463,8 @@ CATALOGUE = {
     "heure": (action_heure, False, r"\bheures?\b|\bla date\b|quel jour|on est le", "heure"),
     "minuteur": (action_minuteur, False, r"minut|chrono|timer|sonne|alarme", "minuteur : durée | motif"),
     "rappel": (action_rappel, True, r"rappel|rappelle|souvien|oubli|pense a", "rappel : AAAA-MM-JJ HH:MM | texte"),
+    "tache": (action_tache, True, r"tache|liste|a faire|\bnote|dois|faut|pense a|penser a|oubli",
+              "tache : AAAA-MM-JJ HH:MM | texte (liste de tâches d'O.V.E.R., date facultative)"),
 }
 
 
@@ -485,6 +511,11 @@ def question_de_confirmation(action, forcer=False):
         if not forcer or action.nom not in QUESTIONS_FORCEES:
             return None
         return QUESTIONS_FORCEES[action.nom], " | ".join(a for a in action.arguments if a)
+    if action.nom == "tache":
+        import taches
+        echeance, avec_heure, texte = taches.lire_echeance(phrase_de_tache(action))
+        apercu = taches.Tache(texte or "?", echeance, avec_heure).quand()
+        return f"J'ajoute cette tâche à ta liste{' (pour ' + apercu + ')' if apercu else ''} ?", texte
     if action.nom == "rappel":
         moment, texte = separer_moment_et_texte(action)
         quand = f" pour le {date_fr(moment)} à {heure_fr(moment)}" if moment else " (sans date)"
@@ -494,8 +525,8 @@ def question_de_confirmation(action, forcer=False):
 
 def executer(action, signaler=lambda texte: None):
     """Exécute l'action. signaler(texte) est appelé plus tard pour les minuteurs."""
-    if not SUR_MAC and not SYSTEME:
-        return Resultat(False, "Les actions ne fonctionnent que sur un Mac.", "indisponible")
+    if not SUR_MAC and not SYSTEME and action.nom != "tache":   # la liste de tâches ne touche pas au Mac
+        return Resultat(False, "Les actions ne fonctionnent pas encore sur ce système.", "indisponible")
     fonction = CATALOGUE[action.nom][0]
     try:
         return fonction(action, signaler)
@@ -591,7 +622,7 @@ def consigne_actions():
     """Explique au modèle comment agir sur le Mac (version courte : chaque mot compte au démarrage)."""
     liste = " ; ".join(description for _, _, _, description in CATALOGUE.values())
     return (
-        "Actions sur le Mac : quand l'utilisateur demande d'agir, écris une phrase courte au futur "
+        f"Actions sur le {plateforme.MACHINE} : quand l'utilisateur demande d'agir, écris une phrase courte au futur "
         "(« Je lance le minuteur. ») puis une ligne [ACTION] nom : arguments. "
         f"Actions : {liste}. Pour un rappel, calcule la date à partir d'aujourd'hui. "
         "Seulement si l'utilisateur le demande. N'écris jamais de résultat, d'heure ou de confirmation : "

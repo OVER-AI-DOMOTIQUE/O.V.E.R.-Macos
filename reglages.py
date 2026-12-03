@@ -50,6 +50,7 @@ ACTIONS_MAX_PAR_REPONSE = 2
 # --- Conversation --------------------------------------------------------------------
 LONGUEUR_MAX_MESSAGE = 20_000   # caractères : au-delà, le message est refusé (≈ 5 000 tokens, plus que la mémoire)
 GARDER_CONVERSATION = True  # reprendre la conversation au lancement suivant (fichier conversation.json)
+DELAI_SURVEILLANCE_TACHES = 20   # secondes entre deux vérifications des échéances de tes tâches
 REPRISE_MAX_TOKENS = 800    # au plus ~800 tokens repris (sans la mémoire sur disque, tout est relu au démarrage)
 # Ce que le modèle a déjà lu est gardé sur le disque (memoire_modele.bin, 150 à 400 Mo) et rechargé au
 # lancement : il ne relit plus sa consigne ni la conversation. Seulement si GARDER_CONVERSATION est vrai.

@@ -17,19 +17,40 @@ import SwiftUI
 struct OVERApp: App {
     @NSApplicationDelegateAdaptor(DelegueApplication.self) private var delegue
     @StateObject private var moteur = Moteur.partage
+    @StateObject private var misesAJour = MisesAJour.partage
 
     var body: some Scene {
         WindowGroup("O.V.E.R.") {
             VuePrincipale()
                 .environmentObject(moteur)
-                .frame(minWidth: 560, minHeight: 520)
+                .frame(minWidth: 640, minHeight: 520)
                 .background(LecteurFenetre { fenetre in delegue.fenetrePrincipale = fenetre })
                 .onAppear {
                     moteur.demarrerSiPossible()
                 }
         }
         .commands {
-            CommandGroup(replacing: .newItem) { }   // une seule fenêtre
+            // Menu O.V.E.R. ▸ Rechercher les mises à jour… (seulement dans la version DMG, avec Sparkle)
+            CommandGroup(after: .appInfo) {
+                if misesAJour.disponible {
+                    Button("Rechercher les mises à jour…") { misesAJour.verifierMaintenant() }
+                        .disabled(!misesAJour.peutVerifier)
+                }
+            }
+            CommandGroup(replacing: .newItem) {   // une seule fenêtre, plusieurs conversations
+                Button("Nouvelle conversation") { moteur.nouvelleConversation() }
+                    .keyboardShortcut("n", modifiers: [.command])
+                    .disabled(!moteur.peutEnvoyer)
+                Button("Ouvrir un document…") { moteur.choisirDocument() }
+                    .keyboardShortcut("o", modifiers: [.command])
+                    .disabled(!moteur.peutEnvoyer)
+            }
+            CommandGroup(before: .sidebar) {
+                Button(moteur.afficherConversations ? "Masquer les conversations" : "Afficher les conversations") {
+                    moteur.afficherConversations.toggle()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+            }
             // Menu O.V.E.R. ▸ Paramètres… (⌘,) : ouvre le panneau dans la fenêtre
             CommandGroup(replacing: .appSettings) {
                 Button("Paramètres…") { moteur.afficherParametres.toggle() }
@@ -48,9 +69,18 @@ struct OVERApp: App {
                     Button("Repasser les questions du cerveau") { moteur.envoyerCommande("/cerveau questions") }
                 }
                 .disabled(!moteur.peutEnvoyer)
-                Button("Effacer la conversation") { moteur.effacerConversation() }
-                    .keyboardShortcut("k", modifiers: [.command])
-                    .disabled(!moteur.peutEnvoyer)
+                Button("Voir mes tâches") { moteur.montrerTaches() }
+                    .keyboardShortcut("t", modifiers: [.command])
+                Button("Effacer cette conversation…") {
+                    // déjà gardée dans la liste : on demande avant de l'effacer pour de bon
+                    if let ouverte = moteur.conversationOuverte, ouverte.echanges > 0 {
+                        moteur.conversationASupprimer = ouverte
+                    } else {
+                        moteur.effacerConversation()
+                    }
+                }
+                .keyboardShortcut("k", modifiers: [.command])
+                .disabled(!moteur.peutEnvoyer)
                 Button("Aide") { moteur.envoyerCommande("/aide") }
                     .disabled(!moteur.peutEnvoyer)
                 Divider()
@@ -103,6 +133,8 @@ final class DelegueApplication: NSObject, NSApplicationDelegate, NSMenuDelegate 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Écrire vers un moteur déjà fermé ne doit pas faire planter l'application.
         _ = signal(SIGPIPE, SIG_IGN)
+        // Mises à jour (version DMG seulement ; ne vérifie rien sans l'accord de l'utilisateur)
+        MisesAJour.partage.demarrer()
         // Icône du Dock imposée au lancement : macOS garde parfois en cache une ancienne icône.
         if let icone = NSImage(named: "IconeApplication") {
             NSApplication.shared.applicationIconImage = icone
@@ -212,6 +244,13 @@ final class DelegueApplication: NSObject, NSApplicationDelegate, NSMenuDelegate 
             menu.addItem(element("Tais-toi", #selector(taire)))
         }
         menu.addItem(element("Paramètres…", #selector(ouvrirParametres)))
+        if MisesAJour.partage.disponible {
+            if let version = MisesAJour.partage.versionEnAttente {
+                menu.addItem(element("Installer la version \(version)…", #selector(verifierMisesAJour)))
+            } else {
+                menu.addItem(element("Rechercher les mises à jour…", #selector(verifierMisesAJour)))
+            }
+        }
         menu.addItem(.separator())
         menu.addItem(element("Quitter O.V.E.R.", #selector(quitter)))
     }
@@ -229,6 +268,10 @@ final class DelegueApplication: NSObject, NSApplicationDelegate, NSMenuDelegate 
     @objc private func ouvrirParametres() {
         moteur.afficherParametres = true
         afficherFenetre()
+    }
+
+    @objc private func verifierMisesAJour() {
+        MisesAJour.partage.verifierMaintenant()
     }
 
     @objc private func taire() {

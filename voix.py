@@ -41,10 +41,11 @@ import threading
 import time
 
 from parametres import forme_simple
+import plateforme
 
-SUR_MAC = sys.platform == "darwin"
+SUR_MAC = plateforme.SUR_MAC
 
-VOIX_PRINCIPALE = "Thomas"   # voix française de macOS présente sur tous les Mac
+VOIX_PRINCIPALE = plateforme.PROFILS["mac"].voix_principale   # voix française présente sur tous les Mac
 VITESSE_NORMALE = 185        # valeur du réglage voix_vitesse qui correspond au débit naturel (mots par minute)
 REGLAGES_VOIX = "x-apple.systempreferences:com.apple.preference.universalaccess?SpeakableItems"
 OU_TROUVER_VOIX = ("Réglages Système ▸ Accessibilité ▸ Contenu énoncé ▸ Voix du système ▸ Gérer les voix… "

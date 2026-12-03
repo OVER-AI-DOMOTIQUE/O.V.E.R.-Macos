@@ -1,4 +1,4 @@
-// VuePrincipale.swift — la fenêtre : en-tête, puis accueil ou discussion.
+// VuePrincipale.swift — la fenêtre : en-tête, puis accueil ou discussion (avec la liste des conversations).
 
 import SwiftUI
 
@@ -14,34 +14,76 @@ struct VuePrincipale: View {
             } else if case .installationModele = moteur.etat {
                 VueInstallationModele()
             } else {
-                // le panneau Paramètres se pose par-dessus la discussion, qui garde son état (texte en cours…)
-                ZStack {
-                    VueDiscussion()
-                    if moteur.afficherParametres {
-                        VueParametres()
+                HStack(spacing: 0) {
+                    if moteur.afficherConversations {
+                        VueConversations()
+                            .frame(width: 240)
+                        Divider()
+                    }
+                    // le panneau Paramètres se pose par-dessus la discussion, qui garde son état (texte en cours…)
+                    ZStack {
+                        VueDiscussion()
+                        if moteur.afficherParametres {
+                            VueParametres()
+                        }
                     }
                 }
             }
         }
+        .alert("Effacer cette conversation ?", isPresented: confirmationEffacement,
+               presenting: moteur.conversationASupprimer) { conversation in
+            Button("Effacer", role: .destructive) { moteur.supprimerConversation(conversation.id) }
+            Button("Annuler", role: .cancel) { }
+        } message: { conversation in
+            Text("« \(conversation.titre) » sera effacée pour de bon (ton cerveau est gardé).")
+        }
+    }
+
+    private var confirmationEffacement: Binding<Bool> {
+        Binding(get: { moteur.conversationASupprimer != nil },
+                set: { if !$0 { moteur.conversationASupprimer = nil } })
     }
 }
 
 /// Bandeau du haut : logo, nom, modèle et état.
 struct Entete: View {
     @EnvironmentObject private var moteur: Moteur
+    @ObservedObject private var misesAJour = MisesAJour.partage
 
     var body: some View {
         HStack(spacing: 12) {
+            if avecDiscussion {
+                Button {
+                    moteur.afficherConversations.toggle()
+                } label: {
+                    Image(systemName: "sidebar.left")
+                        .foregroundColor(moteur.afficherConversations ? Palette.sarcelle : .secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("Afficher ou masquer tes conversations (⌃⌘S)")
+            }
             Logo(taille: 34)
             VStack(alignment: .leading, spacing: 2) {
                 Text("O.V.E.R.")
                     .font(.headline)
                 Text(sousTitre)
                     .font(.caption)
+                    .help(moteur.conversationOuverte?.titre ?? "")
                     .foregroundColor(.secondary)
                     .lineLimit(1)
             }
             Spacer()
+            if let version = misesAJour.versionEnAttente {
+                // rappel discret : une mise à jour trouvée toute seule attend ici qu'on s'y intéresse
+                Button {
+                    misesAJour.verifierMaintenant()
+                } label: {
+                    Label("Version \(version)", systemImage: "arrow.down.circle.fill")
+                }
+                .buttonStyle(.bordered)
+                .tint(Palette.or)
+                .help("Une nouvelle version d'O.V.E.R. est prête : voir les nouveautés et l'installer")
+            }
             BoutonVoix()
             Button {
                 moteur.afficherParametres.toggle()
@@ -62,6 +104,14 @@ struct Entete: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+    }
+
+    /// La liste des conversations n'a de sens qu'une fois le moteur installé.
+    private var avecDiscussion: Bool {
+        switch moteur.etat {
+        case .sansDossier, .installationModele: return false
+        default: return true
+        }
     }
 
     private var sousTitre: String {
@@ -274,7 +324,7 @@ struct VueAccueil: View {
             Text("Bienvenue dans O.V.E.R.")
                 .font(.title2.bold())
             Text("Je ne trouve pas les scripts d'O.V.E.R. à côté de l'application. Range OVER.app dans le dossier "
-                 + "qui contient serveur.py, .venv et modeles (par exemple Téléchargements/test), ou choisis ce dossier.")
+                 + "qui contient serveur.py, .venv et modeles (par exemple Téléchargements/O.V.E.R), ou choisis ce dossier.")
                 .multilineTextAlignment(.center)
                 .foregroundColor(.secondary)
                 .frame(maxWidth: 420)

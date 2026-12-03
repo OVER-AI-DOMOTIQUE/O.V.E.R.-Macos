@@ -18,6 +18,7 @@
 
 import AppKit
 import Foundation
+import PDFKit
 import UniformTypeIdentifiers
 
 final class Moteur: ObservableObject {
@@ -42,6 +43,18 @@ final class Moteur: ObservableObject {
     @Published private(set) var problemeDossier = ""
     @Published private(set) var installation = InstallationModele()   // premier lancement : le modèle manque
     @Published private(set) var defilement = 0          // augmente à chaque changement : fait défiler vers le bas
+    @Published private(set) var conversations: [ResumeConversation] = []   // liste latérale, la plus récente d'abord
+    @Published private(set) var conversationCourante = ""
+    @Published private(set) var resultatsRecherche: [ResultatConversation]? // nil : pas de recherche en cours
+    @Published var conversationASupprimer: ResumeConversation?   // confirmation avant d'effacer pour de bon
+    @Published private(set) var taches: [TacheOVER] = []          // ta liste : à faire, puis faites
+    /// Ce que montre la colonne de gauche : tes conversations ou tes tâches.
+    @Published var ongletLateral = UserDefaults.standard.string(forKey: "ongletLateral") ?? "conversations" {
+        didSet { UserDefaults.standard.set(ongletLateral, forKey: "ongletLateral") }
+    }
+    @Published var afficherConversations = UserDefaults.standard.object(forKey: "afficherConversations") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(afficherConversations, forKey: "afficherConversations") }
+    }
 
     private var processus: Process?
     private var entree: FileHandle?
@@ -53,6 +66,9 @@ final class Moteur: ObservableObject {
     private var requeteEnCours = ""
     private let cleDossier = "dossierOVER"
     private var mesureVitesse: (date: Date, fait: Double)?
+    private var texteRecherche = ""
+    private var minuteurTic: Timer?   // une fois par minute : le moteur regarde s'il doit prendre les devants
+    private var rechercheDifferee: DispatchWorkItem?
 
     init() {
         if Moteur.emballee {
@@ -198,6 +214,9 @@ final class Moteur: ObservableObject {
     func redemarrer() {
         arreterProcessus()
         messages.removeAll()
+        conversations.removeAll()
+        taches.removeAll()
+        resultatsRecherche = nil
         reponseOuverte = nil
         rechercheOuverte = nil
         requeteEnCours = ""
@@ -282,7 +301,23 @@ final class Moteur: ObservableObject {
     }
 
     /// Ferme le moteur (fin de l'application ou redémarrage).
+    /// Proactivité (briefing à l'heure choisie, rendez-vous proches, pluie) : le moteur ne lit ses messages
+    /// que quand on lui écrit ; ce signe, une fois par minute, lui laisse regarder l'heure. Il ne fait rien
+    /// pendant une réponse, et rien du tout tant que ces options sont coupées (Paramètres ▸ Général).
+    private func demarrerTic() {
+        minuteurTic?.invalidate()
+        let minuteur = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            guard let self = self, self.moteurEnMarche, self.etat == .pret else { return }
+            self.ecrire(["type": "tic"])
+        }
+        minuteur.tolerance = 5
+        RunLoop.main.add(minuteur, forMode: .common)
+        minuteurTic = minuteur
+    }
+
     func arreterProcessus() {
+        minuteurTic?.invalidate()
+        minuteurTic = nil
         numeroLancement += 1   // les derniers messages de l'ancien moteur seront ignorés
         if let encours = processus, encours.isRunning {
             ecrire(["type": "quitter"])
@@ -335,6 +370,182 @@ final class Moteur: ObservableObject {
         guard etat == .pret else { return }
         messages.removeAll()
         envoyerCommande("/effacer")
+    }
+
+    // MARK: - Conversations (liste latérale)
+    // Seulement quand O.V.E.R. est prêt : on ne change pas de conversation au milieu d'une réponse.
+
+    var conversationOuverte: ResumeConversation? { conversations.first { $0.id == conversationCourante } }
+
+    func nouvelleConversation() {
+        guard etat == .pret else { return }
+        afficherParametres = false
+        ecrire(["type": "conversation_nouvelle"])
+    }
+
+    func ouvrirConversation(_ id: String) {
+        guard etat == .pret, id != conversationCourante else { return }
+        afficherParametres = false
+        ecrire(["type": "conversation_ouvrir", "id": id])
+    }
+
+    func renommerConversation(_ id: String, titre: String) {
+        let titre = titre.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard etat == .pret, !titre.isEmpty else { return }
+        ecrire(["type": "conversation_renommer", "id": id, "titre": titre])
+    }
+
+    /// Après confirmation (conversationASupprimer) : effacée pour de bon.
+    func supprimerConversation(_ id: String) {
+        guard etat == .pret else { return }
+        ecrire(["type": "conversation_supprimer", "id": id])
+    }
+
+    // MARK: - Documents (glisser dans la discussion, trombone, ⌘O)
+    // L'application tire le texte du fichier avec les outils de macOS (PDFKit pour les PDF, NSAttributedString pour
+    // Word, RTF, ODT, HTML), le range dans import/document.txt de tes données (lisible par toi seul), et le
+    // moteur le lit puis l'efface. Le fichier d'origine n'est jamais modifié.
+
+    static let extensionsTexte: Set<String> = ["txt", "md", "markdown", "csv", "tsv", "log", "json", "xml", "yaml",
+                                               "yml", "tex", "srt"]
+    static let extensionsRiches: Set<String> = ["rtf", "rtfd", "doc", "docx", "odt", "html", "htm", "webarchive"]
+    static var extensionsDocuments: Set<String> { extensionsTexte.union(extensionsRiches).union(["pdf"]) }
+
+    func choisirDocument() {
+        guard etat == .pret else { return }
+        let panneau = NSOpenPanel()
+        panneau.canChooseFiles = true
+        panneau.canChooseDirectories = false
+        panneau.allowsMultipleSelection = false
+        panneau.allowedContentTypes = Moteur.extensionsDocuments.compactMap { UTType(filenameExtension: $0) }
+        panneau.prompt = "Ouvrir"
+        panneau.message = "Choisis un document (PDF, Word, texte…) : O.V.E.R. le lit sur ton Mac pour répondre dessus."
+        guard panneau.runModal() == .OK, let url = panneau.url else { return }
+        ouvrirDocument(url)
+    }
+
+    /// Lit le texte du document (en arrière-plan), puis le passe au moteur.
+    func ouvrirDocument(_ url: URL) {
+        guard etat == .pret, let dossier = dossier else { return }
+        afficherParametres = false
+        let nom = url.lastPathComponent
+        ajouter(Message(auteur: .utilisateur, texte: "📄 " + nom))
+        etat = .occupe
+        let lancement = numeroLancement
+        DispatchQueue.global(qos: .userInitiated).async {
+            let resultat = Result { try Moteur.extraireTexte(url) }
+            DispatchQueue.main.async {
+                guard self.numeroLancement == lancement else { return }
+                switch resultat {
+                case .success(let (texte, pages)):
+                    do {
+                        let dossierImport = dossier.appendingPathComponent("import", isDirectory: true)
+                        let fichiers = FileManager.default
+                        try fichiers.createDirectory(at: dossierImport, withIntermediateDirectories: true,
+                                                     attributes: [.posixPermissions: 0o700])
+                        let copie = dossierImport.appendingPathComponent("document.txt")
+                        try Data(texte.utf8).write(to: copie, options: .atomic)
+                        try fichiers.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copie.path)
+                        self.ecrire(["type": "document", "fichier": copie.path, "nom": nom, "pages": pages])
+                    } catch {
+                        self.refuserDocument(nom, "rangement impossible (\(error.localizedDescription))")
+                    }
+                case .failure(let erreur):
+                    self.refuserDocument(nom, (erreur as? ErreurDocument)?.raison ?? erreur.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func refuserDocument(_ nom: String, _ raison: String) {
+        ajouter(Message(auteur: .over, genre: .erreur, texte: "Je ne peux pas lire « \(nom) » : \(raison)."))
+        if etat == .occupe { etat = .pret }
+    }
+
+    struct ErreurDocument: Error {
+        let raison: String
+    }
+
+    /// Le texte d'un document, et son nombre de pages (PDF seulement, sinon 0).
+    static func extraireTexte(_ url: URL) throws -> (String, Int) {
+        let extension_ = url.pathExtension.lowercased()
+        guard extensionsDocuments.contains(extension_) else {
+            throw ErreurDocument(raison: "je ne sais pas lire les fichiers « .\(extension_) » (PDF, Word, RTF, ODT, "
+                                 + "HTML ou texte)")
+        }
+        let taille = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard taille <= 50 * 1024 * 1024 else { throw ErreurDocument(raison: "fichier trop gros (plus de 50 Mo)") }
+        if extension_ == "pdf" {
+            guard let pdf = PDFDocument(url: url) else { throw ErreurDocument(raison: "PDF illisible") }
+            guard !pdf.isLocked else { throw ErreurDocument(raison: "PDF protégé par un mot de passe") }
+            var pages: [String] = []
+            for numero in 0..<pdf.pageCount {   // « [Page 3] » : O.V.E.R. peut dire où il a trouvé la réponse
+                pages.append("[Page \(numero + 1)]\n" + (pdf.page(at: numero)?.string ?? ""))
+            }
+            return (pages.joined(separator: "\n\n"), pdf.pageCount)
+        }
+        if extensionsRiches.contains(extension_) {
+            do {
+                let texte = try NSAttributedString(url: url, options: [:], documentAttributes: nil).string
+                return (texte, 0)
+            } catch {
+                throw ErreurDocument(raison: "format illisible")
+            }
+        }
+        let donnees = try Data(contentsOf: url)
+        if let texte = String(data: donnees, encoding: .utf8) ?? String(data: donnees, encoding: .windowsCP1252) {
+            return (texte, 0)
+        }
+        throw ErreurDocument(raison: "ce fichier n'est pas du texte")
+    }
+
+    // MARK: - Tâches (colonne de gauche, onglet Tâches)
+    // Ces messages passent aussi pendant une question : le moteur les traite dès qu'il les lit.
+
+    /// « relancer le devis vendredi à 14h » : le moteur lit l'échéance dans la phrase.
+    func ajouterTache(_ texte: String) {
+        let texte = texte.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !texte.isEmpty else { return }
+        ecrire(["type": "tache_ajouter", "texte": texte])
+    }
+
+    func cocherTache(_ id: String, faite: Bool) {
+        if let indice = taches.firstIndex(where: { $0.id == id }) {   // affiché tout de suite, confirmé ensuite
+            var copie = taches[indice].dictionnaire
+            copie["faite"] = faite
+            taches[indice] = TacheOVER(copie)
+        }
+        ecrire(["type": "tache_cocher", "id": id, "faite": faite])
+    }
+
+    func reporterTache(_ id: String, quand: String) {
+        ecrire(["type": "tache_reporter", "id": id, "quand": quand])
+    }
+
+    func supprimerTache(_ id: String) {
+        taches.removeAll { $0.id == id }
+        ecrire(["type": "tache_supprimer", "id": id])
+    }
+
+    func montrerTaches() {
+        afficherConversations = true
+        ongletLateral = "taches"
+    }
+
+    /// Recherche dans toutes les conversations, un court instant après la dernière touche.
+    func chercherConversations(_ texte: String) {
+        texteRecherche = texte.trimmingCharacters(in: .whitespacesAndNewlines)
+        rechercheDifferee?.cancel()
+        guard !texteRecherche.isEmpty else {
+            resultatsRecherche = nil
+            return
+        }
+        let travail = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.ecrire(["type": "conversation_chercher", "texte": self.texteRecherche])
+        }
+        rechercheDifferee = travail
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: travail)
     }
 
     /// Lance une commande du panneau Paramètres qui se déroule dans la discussion (questions…).
@@ -587,6 +798,7 @@ final class Moteur: ObservableObject {
             actionsMac = e["actions"] as? Bool ?? false
             memoireRechargee = e["memoire_rechargee"] as? Int ?? 0
             etat = .occupe   // l'accueil (questions ou bonjour) arrive
+            demarrerTic()
 
         case "attente":
             fermerReponse()
@@ -701,6 +913,32 @@ final class Moteur: ObservableObject {
             for element in e["messages"] as? [[String: Any]] ?? [] {
                 let auteur: Message.Auteur = (element["auteur"] as? String) == "utilisateur" ? .utilisateur : .over
                 ajouter(Message(auteur: auteur, texte: element["texte"] as? String ?? ""))
+            }
+
+        case "conversations":
+            conversations = (e["liste"] as? [[String: Any]] ?? []).map(ResumeConversation.init)
+            conversationCourante = e["courante"] as? String ?? ""
+            if !texteRecherche.isEmpty { chercherConversations(texteRecherche) }   // titres et contenus ont pu changer
+
+        case "conversation_ouverte":
+            // une autre conversation (ou une nouvelle, vide) remplace celle de l'écran
+            fermerReponse()
+            messages.removeAll()
+            rechercheOuverte = nil
+            requeteEnCours = ""
+            conversationCourante = e["id"] as? String ?? conversationCourante
+            for element in e["messages"] as? [[String: Any]] ?? [] {
+                let auteur: Message.Auteur = (element["auteur"] as? String) == "utilisateur" ? .utilisateur : .over
+                ajouter(Message(auteur: auteur, texte: element["texte"] as? String ?? ""))
+            }
+            defilement += 1
+
+        case "taches":
+            taches = (e["liste"] as? [[String: Any]] ?? []).map(TacheOVER.init)
+
+        case "resultats_conversations":
+            if (e["texte"] as? String ?? "") == texteRecherche {   // une réponse en retard sur la frappe est ignorée
+                resultatsRecherche = (e["resultats"] as? [[String: Any]] ?? []).map(ResultatConversation.init)
             }
 
         case "alerte":

@@ -16,6 +16,18 @@ Application → moteur (entrée standard) :
   {"type": "transcrire", "fichier": "/…/son.wav"}  transcrit ce que le micro a enregistré (whisper.cpp)
   {"type": "ecoute_installer"}                   compile whisper.cpp et télécharge le modèle d'écoute
   {"type": "cerveau", "action": "definir|ajouter|modifier_souvenir|oublier_souvenir", "champ", "texte", "numero"}
+  {"type": "conversations"}                      la liste des conversations gardées
+  {"type": "conversation_nouvelle"} / {"type": "conversation_ouvrir", "id": "…"}
+  {"type": "conversation_renommer", "id": "…", "titre": "…"} / {"type": "conversation_supprimer", "id": "…"}
+  {"type": "conversation_chercher", "texte": "Filou"}
+  {"type": "tache_ajouter", "texte": "relancer le devis vendredi à 14h"}   (l'échéance est lue dans la phrase)
+  {"type": "tache_cocher", "id": "t…", "faite": true} / {"type": "tache_supprimer", "id": "t…"}
+  {"type": "tache_reporter", "id": "t…", "quand": "lundi"}
+  {"type": "document", "fichier": "<données>/import/document.txt", "nom": "Rapport.pdf", "pages": 12}
+                                                 un document que tu donnes : l'application en a tiré le texte
+                                                 (PDFKit, NSAttributedString) ; lu puis effacé par le moteur
+  {"type": "tic"}                                une fois par minute : briefing à l'heure choisie, rendez-vous
+                                                 proches, pluie (seulement si activés dans les paramètres)
   {"type": "quitter"}
   Seulement quand le modèle manque (premier lancement de l'application) :
   {"type": "modele_telecharger"}                 télécharge le modèle (2,1 Go), le vérifie et le range
@@ -31,6 +43,10 @@ Moteur → application (sortie standard) :
   de la consigne en arrière-plan), historique (conversation reprise), parole (il parle
   à voix haute ou se tait), parametres et fiche_cerveau (panneau Paramètres), transcription
   (texte entendu au micro), fin.
+  conversations (liste : id, titre, modifiee_le, echanges, courante ; courante) : après chaque réponse et
+  chaque changement ; conversation_ouverte (id, titre, messages) : l'écran montre cette conversation à la
+  place de l'autre ; resultats_conversations (texte, resultats : id, titre, extrait, modifiee_le).
+  taches (liste : id, texte, echeance, quand, faite, en_retard) : au démarrage et après chaque changement.
   systeme (id, action, attendre, parametres) : une action sur le Mac, faite par l'application avec les
   outils d'Apple, car le moteur vit dans le bac à sable de l'App Store : ouvrir (cible), volume (genre,
   niveau), notifier (titre, texte), rappel (texte, date), agenda (agenda, rappels). Si « attendre » est
@@ -136,6 +152,7 @@ try:
     import identite
     import installation
     import noyau
+    import plateforme
     import reglages
 except ImportError as erreur:
     envoyer("erreur_fatale", texte=f"Il manque un élément : {erreur}. " + (
@@ -145,7 +162,7 @@ except ImportError as erreur:
 
 
 class InterfaceApplication(noyau.Interface):
-    nom = "dans l'application O.V.E.R. pour Mac"
+    nom = plateforme.INTERFACE_APPLICATION
     astuces_clavier = False
     gestionnaire_annexe = None   # messages du panneau Paramètres, traités même pendant une question
 
@@ -207,6 +224,19 @@ class InterfaceApplication(noyau.Interface):
 
     def historique(self, messages):
         envoyer("historique", messages=[{"auteur": auteur, "texte": texte} for auteur, texte in messages])
+
+    def conversations(self, liste, courante):
+        envoyer("conversations", liste=liste, courante=courante)
+
+    def conversation_ouverte(self, ident, titre, messages):
+        envoyer("conversation_ouverte", id=ident, titre=titre,
+                messages=[{"auteur": auteur, "texte": texte} for auteur, texte in messages])
+
+    def resultats_conversations(self, texte, resultats):
+        envoyer("resultats_conversations", texte=texte, resultats=resultats)
+
+    def taches(self, liste):
+        envoyer("taches", liste=liste)
 
     def parole(self, en_cours):
         envoyer("parole", en_cours=en_cours)
@@ -336,6 +366,17 @@ def main():
                 except KeyboardInterrupt:
                     session.voix.taire()
                     envoyer("info", texte="Arrêté.")
+                envoyer("attente")
+            elif genre == "document":
+                # texte tiré du fichier par l'application (PDFKit…), rangé dans import/ : un tour comme un message
+                try:
+                    session.occupe = True
+                    session.ouvrir_document(commande.get("fichier"), commande.get("nom"), commande.get("pages"),
+                                            depuis_application=True)
+                except KeyboardInterrupt:
+                    envoyer("info", texte="Arrêté.")
+                finally:
+                    session.occupe = False
                 envoyer("attente")
             else:
                 # réglages, cerveau, voix : pas d'« attente » ensuite, l'application est peut-être

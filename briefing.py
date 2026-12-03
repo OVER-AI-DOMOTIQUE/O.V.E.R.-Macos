@@ -81,6 +81,19 @@ def meteo(ville, parametres):
     return f"Météo à {lieu['nom']} : " + ", ".join(morceaux) + "."
 
 
+def risque_de_pluie(ville, parametres):
+    """Probabilité de pluie la plus forte de la journée (0 à 100), ou None si Open-Meteo ne la donne pas.
+    Comme pour le briefing, seul le nom de la ville (puis ses coordonnées) sort du Mac."""
+    lieu = trouver_lieu(ville, parametres)
+    adresse = ("https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode({
+        "latitude": lieu["lat"], "longitude": lieu["lon"], "timezone": "auto", "forecast_days": 1,
+        "daily": "precipitation_probability_max",
+    }))
+    texte, _, _ = web.telecharger(adresse, DELAI_METEO)
+    valeur = json.loads(texte)["daily"].get("precipitation_probability_max", [None])[0]
+    return None if valeur is None else round(valeur), lieu["nom"]
+
+
 # --- Agenda et rappels (AppleScript) -----------------------------------------------------------
 
 SCRIPT_AGENDA = [
@@ -227,8 +240,8 @@ def rappels(maintenant):
 
 # --- Le briefing complet ---------------------------------------------------------------------
 
-def composer(parametres, cerveau, maintenant=None):
-    """Assemble le briefing. Renvoie la liste de ses lignes."""
+def composer(parametres, cerveau, maintenant=None, liste_taches=None):
+    """Assemble le briefing. Renvoie la liste de ses lignes. liste_taches : ta liste (taches.ListeTaches), ou None."""
     maintenant = maintenant or datetime.datetime.now()
     prenom = cerveau.prenom()
     lignes = [f"Bonjour{' ' + prenom if prenom else ''} ! Nous sommes {actions.date_fr(maintenant)}, "
@@ -274,6 +287,10 @@ def composer(parametres, cerveau, maintenant=None):
                                                                                   ("rappels", avec_rappels)) if voulu]
     for nom in ordre:
         lignes.append(resultats.get(nom, f"{nom.capitalize()} : trop long, abandonné."))
+    if liste_taches is not None:
+        import taches as module_taches
+        resume = module_taches.resume_du_jour(liste_taches, maintenant)
+        lignes.append(resume or "Tâches : rien de prévu pour aujourd'hui.")
     try:
         parametres.sauvegarder()   # garde le lieu de la météo pour la prochaine fois
     except OSError:

@@ -1,7 +1,7 @@
 // VueReglages.swift — le panneau Paramètres (roue dentée en haut à droite, ou ⌘,).
 //
 // Cinq onglets : Général (briefing), Voix (parler, écouter), Cerveau (ce qu'O.V.E.R. sait
-// de toi), Démarrage (arrière-plan, ouverture avec la session), Système (web, actions,
+// de toi), Démarrage (arrière-plan, ouverture avec la session, mises à jour), Système (web, actions,
 // mémoire, minuteurs, créativité…). Chaque changement part
 // tout de suite au moteur Python, qui l'enregistre (parametres.json, cerveau.json) : rien
 // n'est gardé dans l'application elle-même. Chaque paramètre existe aussi en commande
@@ -135,13 +135,64 @@ struct OngletGeneral: View {
                                 + "répétitifs créés avant aujourd'hui peuvent ne pas apparaître.")
                 }
                 .disabled(moteur.parametres.briefing == "jamais")
+                Divider()
+                SectionProactivite()
                 RappelCommandes(commandes: ["/paramètres briefing quotidien", "/paramètres météo non",
-                                            "/paramètres ville Lyon", "/briefing"])
+                                            "/paramètres ville Lyon", "/briefing", "/paramètres briefing auto 8h",
+                                            "/paramètres rendez-vous 15", "/paramètres pluie oui"])
             }
             .padding(4)
         }
         .onAppear { ville = moteur.parametres.briefingVille }
         .onChange(of: moteur.parametres.briefingVille) { ville = $0 }
+    }
+}
+
+/// Prendre les devants : rien n'est actif tant que tu ne l'as pas choisi ici.
+struct SectionProactivite: View {
+    @EnvironmentObject private var moteur: Moteur
+    private let heures = ["07:00", "07:30", "08:00", "08:30", "09:00", "09:30", "10:00"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Prendre les devants").font(.headline)
+            Picker("Briefing tout seul :", selection: liaison(moteur, "proactif_briefing") { $0.proactifBriefing }) {
+                Text("Non").tag("")
+                ForEach(listeHeures, id: \.self) { heure in
+                    Text(libelle(heure)).tag(heure)
+                }
+            }
+            .frame(maxWidth: 300)
+            Picker("Avant un rendez-vous :", selection: liaison(moteur, "proactif_rdv") { $0.proactifRdv }) {
+                Text("Ne pas prévenir").tag(0)
+                Text("10 min avant").tag(10)
+                Text("15 min avant").tag(15)
+                Text("30 min avant").tag(30)
+                Text("1 h avant").tag(60)
+                if ![0, 10, 15, 30, 60].contains(moteur.parametres.proactifRdv) {
+                    Text("\(moteur.parametres.proactifRdv) min avant").tag(moteur.parametres.proactifRdv)
+                }
+            }
+            .frame(maxWidth: 300)
+            Toggle("Le matin, m'avertir s'il risque de pleuvoir", isOn: liaison(moteur, "proactif_pluie") { $0.proactifPluie })
+            Explication("Seulement quand O.V.E.R. est ouvert (même en arrière-plan, dans la barre des menus). "
+                        + "Les rendez-vous sont lus sur ton Mac (app Calendrier). Pour la pluie, seul le nom de ta ville "
+                        + "sort du Mac (Open-Meteo) ; elle vient du champ Ville ci-dessus, ou de ton cerveau.")
+        }
+    }
+
+    /// « 08:30 » → « à 8 h 30 », « 08:00 » → « à 8 h ».
+    private func libelle(_ heure: String) -> String {
+        let morceaux = heure.split(separator: ":")
+        let h = Int(morceaux.first ?? "") ?? 0
+        let m = morceaux.count > 1 ? String(morceaux[1]) : "00"
+        return m == "00" ? "à \(h) h" : "à \(h) h \(m)"
+    }
+
+    /// Les heures proposées, plus celle choisie avec /paramètres si elle n'y est pas.
+    private var listeHeures: [String] {
+        let choisie = moteur.parametres.proactifBriefing
+        return choisie.isEmpty || heures.contains(choisie) ? heures : (heures + [choisie]).sorted()
     }
 }
 
@@ -352,6 +403,7 @@ struct OngletVoix: View {
 
 struct OngletDemarrage: View {
     @EnvironmentObject private var moteur: Moteur
+    @ObservedObject private var misesAJour = MisesAJour.partage
 
     var body: some View {
         ScrollView {
@@ -359,6 +411,10 @@ struct OngletDemarrage: View {
                 sectionArrierePlan
                 Divider()
                 sectionSession
+                if misesAJour.disponible {   // version DMG seulement (l'App Store fait ses mises à jour)
+                    Divider()
+                    sectionMisesAJour
+                }
                 RappelCommandes(commandes: ["/paramètres arrière-plan oui", "/paramètres dock oui", "/démarrage",
                                             "/démarrage oui", "/démarrage discret", "/démarrage fenêtre",
                                             "/démarrage non"])
@@ -396,6 +452,38 @@ struct OngletDemarrage: View {
                         + "Ouverture et extensions) : macOS l'ouvre quand tu te connectes, puis plus rien. Tu peux "
                         + "aussi le retirer là-bas.")
         }
+    }
+
+    /// Mises à jour (Sparkle) : réglages gardés par Sparkle, pas par le moteur.
+    private var sectionMisesAJour: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle("Vérifier tout seul s'il existe une nouvelle version (une fois par jour)",
+                   isOn: Binding(get: { misesAJour.verificationAutomatique },
+                                 set: { misesAJour.verificationAutomatique = $0 }))
+            Toggle("La télécharger tout seul et l'installer quand je quitte O.V.E.R.",
+                   isOn: Binding(get: { misesAJour.installationAutomatique },
+                                 set: { misesAJour.installationAutomatique = $0 }))
+                .disabled(!misesAJour.verificationAutomatique)
+                .padding(.leading, 20)
+            HStack(spacing: 10) {
+                Button("Rechercher maintenant") { misesAJour.verifierMaintenant() }
+                    .disabled(!misesAJour.peutVerifier)
+                Text(etatMisesAJour)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Explication("Pour savoir s'il existe une version plus récente, O.V.E.R. demande seulement à iaover.fr "
+                        + "le fichier des versions : rien d'autre ne part (ni tes conversations, ni ton cerveau). "
+                        + "Chaque mise à jour est signée par son auteur et vérifiée avant d'être installée ; "
+                        + "tes conversations, tâches et réglages sont gardés.")
+        }
+    }
+
+    private var etatMisesAJour: String {
+        let version = "Version installée : \(misesAJour.versionInstallee)"
+        guard let date = misesAJour.derniereVerification else { return version }
+        let quand = Calendar.current.isDateInToday(date) ? "aujourd'hui à \(dateCourte(date))" : dateCourte(date).lowercased()
+        return version + "  ·  dernière vérification : " + quand
     }
 
     /// Ce que macOS dit vraiment de l'ouverture avec la session.
@@ -612,24 +700,32 @@ struct OngletSysteme: View {
                    isOn: liaison(moteur, "actions_mac") { $0.actionsMac })
             Toggle("Proposer de retenir ce que tu dis de toi (toujours avec ton accord)",
                    isOn: liaison(moteur, "apprentissage_auto") { $0.apprentissageAuto })
+            Toggle("Me relancer pour mes tâches (à l'heure dite, et le point du jour)",
+                   isOn: liaison(moteur, "rappel_taches") { $0.rappelTaches })
+            Explication("Seulement quand O.V.E.R. est ouvert (même en arrière-plan, dans la barre des menus).")
         }
     }
 
     private var sectionMemoire: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Mémoire").font(.headline)
-            Toggle("Garder la conversation d'un lancement à l'autre",
+            Toggle("Garder mes conversations (liste à gauche, d'un lancement à l'autre)",
                    isOn: liaison(moteur, "garder_conversation") { $0.garderConversation })
             Toggle("Démarrage rapide : garder la lecture du modèle sur le disque (100 à 400 Mo)",
                    isOn: liaison(moteur, "memoire_sur_disque") { $0.memoireSurDisque })
                 .disabled(!moteur.parametres.garderConversation)
             HStack {
-                Button("Effacer la conversation") {
+                Button("Effacer cette conversation…") {
                     moteur.afficherParametres = false
-                    moteur.effacerConversation()
+                    if let ouverte = moteur.conversationOuverte, ouverte.echanges > 0 {
+                        moteur.conversationASupprimer = ouverte   // confirmation dans la fenêtre
+                    } else {
+                        moteur.effacerConversation()
+                    }
                 }
                 .disabled(!moteur.peutEnvoyer)
-                Explication("Couper l'une de ces options efface aussi ce qui était gardé.")
+                Explication("Couper une option efface ce qu'elle gardait de la conversation ouverte ; "
+                            + "les autres conversations restent dans la liste.")
             }
         }
     }

@@ -25,12 +25,12 @@ import os
 import platform
 import shutil
 import subprocess
-import sys
 import time
 
 import reglages
+import plateforme
 
-SUR_MAC = sys.platform == "darwin"
+SUR_MAC = plateforme.SUR_MAC
 MARGE_DISQUE = 300_000_000      # place gardée libre en plus du modèle (le Mac a besoin d'air)
 TAILLE_BLOC = 4 << 20
 INTERVALLE_PROGRESSION = 0.4    # secondes entre deux nouvelles de la progression
@@ -122,7 +122,7 @@ def explication_processeur(lire=lire_sysctl, version=None):
     if lire("sysctl.proc_translated") == 1:
         if (version or version_macos()) >= (15,):
             return ""
-        return ("Sur un Mac à puce Apple (M1, M2…), O.V.E.R. 0.1 a besoin de macOS 15 Sequoia ou plus récent : "
+        return ("Sur un Mac à puce Apple (M1, M2…), O.V.E.R. a besoin de macOS 15 Sequoia ou plus récent : "
                 "avant, Rosetta ne sait pas faire tourner son moteur. Mets macOS à jour (Réglages Système ▸ "
                 "Général ▸ Mise à jour de logiciels), puis relance O.V.E.R.")
     if lire("hw.optional.avx2_0") == 0:

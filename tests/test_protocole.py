@@ -132,6 +132,81 @@ for k in range(200):
     envoyer(type="lire_parametres")
 e = attendre(lambda e: False, 3)
 vivant("rafale de 200 messages")
+# conversations (0.2) : liste, nouvelle, ouvrir, renommer, chercher, effacer — messages abîmés compris
+envoyer(type="message", texte="/nouvelle")   # les essais d'avant restent hors de la liste
+attendre(lambda e: e["type"] == "conversation_ouverte", 20)
+envoyer(type="reglage", cle="garder_conversation", valeur=True)
+envoyer(type="message", texte="Parlons de mon chat Filou")
+e = attendre(lambda e: e["type"] == "conversations" and e.get("liste") and e["liste"][0].get("echanges"), 60)
+premiere = e.get("courante", "")
+verifier(e["type"] == "conversations" and e["liste"][0]["titre"] == "Parlons de mon chat Filou",
+         "conversations : liste envoyée après une réponse, titre automatique", e)
+envoyer(type="conversation_nouvelle")
+e = attendre(lambda e: e["type"] == "conversation_ouverte", 20)
+verifier(e["type"] == "conversation_ouverte" and e.get("messages") == [] and e.get("id") != premiere,
+         "conversation_nouvelle → conversation vide affichée", e)
+envoyer(type="conversation_ouvrir", id=premiere)
+e = attendre(lambda e: e["type"] == "conversation_ouverte", 20)
+verifier(e.get("id") == premiere and e.get("messages") and e["messages"][0]["texte"] == "Parlons de mon chat Filou",
+         "conversation_ouvrir → ses messages affichés", e)
+envoyer(type="conversation_renommer", id=premiere, titre="Filou")
+e = attendre(lambda e: e["type"] == "conversations" and any(c["titre"] == "Filou" for c in e.get("liste", [])), 20)
+verifier(e["type"] == "conversations", "conversation_renommer", e)
+envoyer(type="conversation_chercher", texte="FILOU")
+e = attendre(lambda e: e["type"] == "resultats_conversations", 20)
+verifier(e.get("resultats") and e["resultats"][0]["id"] == premiere, "conversation_chercher", e)
+for commande, nom in (({"type": "conversation_ouvrir", "id": None}, "ouvrir sans identifiant"),
+                      ({"type": "conversation_ouvrir", "id": "../../cerveau"}, "ouvrir un chemin"),
+                      ({"type": "conversation_renommer", "id": ["x"], "titre": {"a": 1}}, "renommer abîmé"),
+                      ({"type": "conversation_chercher", "texte": "x" * 100_000}, "recherche énorme"),
+                      ({"type": "conversation_supprimer", "id": "20990101-000000-ffff"}, "effacer une conversation inconnue")):
+    envoyer(**commande)
+    vivant(nom)
+envoyer(type="conversation_supprimer", id=premiere)
+e = attendre(lambda e: e["type"] == "conversation_ouverte", 20)
+verifier(e["type"] == "conversation_ouverte" and e.get("messages") == [] and
+         not os.listdir(os.path.join(projet, "conversations")), "conversation_supprimer : fichier effacé, conversation vide", e)
+envoyer(type="reglage", cle="garder_conversation", valeur=False)
+# tâches (0.2)
+envoyer(type="tache_ajouter", texte="relancer le devis Dupont vendredi à 14h")
+e = attendre(lambda e: e["type"] == "taches" and e.get("liste"), 20)
+tache = (e.get("liste") or [{}])[0]
+verifier(tache.get("texte") == "Relancer le devis Dupont" and "T14:00" in tache.get("echeance", ""),
+         "tache_ajouter : échéance lue dans la phrase", e)
+envoyer(type="tache_cocher", id=tache.get("id"), faite=True)
+e = attendre(lambda e: e["type"] == "taches" and e.get("liste") and e["liste"][0].get("faite"), 20)
+verifier(e["type"] == "taches", "tache_cocher", e)
+for commande, nom in (({"type": "tache_ajouter", "texte": {"x": 1}}, "tâche abîmée"),
+                      ({"type": "tache_cocher", "id": None}, "cocher sans identifiant"),
+                      ({"type": "tache_reporter", "id": tache.get("id"), "quand": ["lundi"]}, "reporter abîmé"),
+                      ({"type": "tache_supprimer", "id": "../../cerveau.json"}, "supprimer un chemin")):
+    envoyer(**commande)
+    vivant(nom)
+envoyer(type="message", texte="mes tâches")
+e = attendre(lambda e: e["type"] == "dire" and "Tes tâches" in e.get("texte", ""), 20)
+verifier(e["type"] == "dire", "« mes tâches » → la liste", e)
+envoyer(type="tache_supprimer", id=tache.get("id"))
+e = attendre(lambda e: e["type"] == "taches" and e.get("liste") == [], 20)
+verifier(e["type"] == "taches", "tache_supprimer", e)
+# documents (0.2) : le texte déposé par l'application dans import/, lu puis effacé
+os.makedirs(os.path.join(projet, "import"), exist_ok=True)
+chemin_document = os.path.join(projet, "import", "document.txt")
+with open(chemin_document, "w", encoding="utf-8") as f:
+    f.write("Contrat de location. Le loyer est de 650 euros par mois.")
+envoyer(type="document", fichier=chemin_document, nom="Bail.pdf", pages=2)
+e = attendre(lambda e: e["type"] in ("dire", "erreur"), 20)
+verifier(e["type"] == "dire" and "Bail.pdf" in e.get("texte", "") and not os.path.exists(chemin_document),
+         "document : ouvert, puis effacé d'import/", e)
+e = attendre(lambda e: e["type"] == "attente", 20)
+verifier(e["type"] == "attente", "document : « attente » ensuite", e)
+for commande, nom in (({"type": "document", "fichier": os.path.join(projet, "cerveau.json"), "nom": "x"}, "document hors d'import/"),
+                      ({"type": "document", "fichier": None, "nom": ["x"], "pages": "beaucoup"}, "document abîmé"),
+                      ({"type": "document", "fichier": "../../etc/passwd"}, "document : chemin relatif")):
+    envoyer(**commande)
+    vivant(nom)
+verifier(os.path.exists(os.path.join(projet, "cerveau.json")), "cerveau.json intact (jamais effacé par un document)")
+envoyer(type="message", texte="/document fermer")
+attendre(lambda e: e["type"] == "attente", 20)
 # Arrêter (SIGINT) au repos : ignoré
 processus.send_signal(signal.SIGINT)
 time.sleep(0.5)

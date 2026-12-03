@@ -24,6 +24,8 @@ import os
 import re
 import tempfile
 
+import plateforme
+
 VERSION_CERVEAU = 1
 
 # Questions d'accueil, dans l'ordre : (clé, question en tutoiement, question en vouvoiement).
@@ -282,7 +284,7 @@ class Cerveau:
             horodatage = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
             copie = f"{chemin}.abime-{horodatage}"
             try:
-                os.replace(chemin, copie)
+                plateforme.remplacer(chemin, copie)
                 cerveau.alerte = (
                     f"Mon cerveau était illisible ({erreur}). "
                     f"Je l'ai mis de côté dans {os.path.basename(copie)} et je repars de zéro."
@@ -335,7 +337,7 @@ class Cerveau:
                 json.dump(donnees, fichier, ensure_ascii=False, indent=2)
                 fichier.write("\n")
             os.chmod(chemin_temporaire, 0o600)  # infos personnelles : lisible par toi seul
-            os.replace(chemin_temporaire, self.chemin)
+            plateforme.remplacer(chemin_temporaire, self.chemin)
         except BaseException:
             if os.path.exists(chemin_temporaire):
                 os.unlink(chemin_temporaire)
@@ -407,6 +409,8 @@ class Cerveau:
         if self.est_vide():
             return ""
         lignes = ["Ton cerveau (ce que tu sais de l'utilisateur) :"]
+        if not self.prenom():
+            lignes.append("- Prénom : inconnu (ne lui en donne aucun)")
         for cle, valeur in self.utilisateur.items():
             if cle == "adresse":
                 lignes.append("- Vouvoie l'utilisateur." if valeur == "vous" else "- Tutoie l'utilisateur.")

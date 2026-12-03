@@ -17,6 +17,7 @@ import json
 import os
 import tempfile
 
+import plateforme
 import reglages
 
 # Valeurs par défaut : rien d'envahissant tant que l'utilisateur ne l'a pas choisi.
@@ -37,6 +38,11 @@ DEFAUTS = {
     "masquer_dock": False,           # … et son icône quitte le Dock tant que la fenêtre est fermée
     "demarrage_session": False,      # O.V.E.R. s'ouvre à l'ouverture de la session macOS
     "demarrage_discret": True,       # … sans fenêtre (icône dans la barre des menus)
+    "rappel_taches": True,           # tâches : relance à l'heure dite et point du jour (seulement si O.V.E.R. est ouvert)
+    # Proactivité (application, O.V.E.R. ouvert, même en arrière-plan) : rien tant que tu ne l'as pas choisi
+    "proactif_briefing": "",         # « 08:00 » : le briefing arrive tout seul à cette heure-là ; vide : jamais
+    "proactif_rdv": 0,               # prévenir N minutes avant un rendez-vous du Calendrier ; 0 : jamais
+    "proactif_pluie": False,         # le matin, prévenir s'il risque de pleuvoir dans la journée
 }
 
 # Paramètres du système : leur valeur par défaut vient de reglages.py ; changés ici (fenêtre
@@ -66,6 +72,7 @@ BORNES = {
     "voix_vitesse": (120, 320),
     "temperature": (0.0, 1.0),
     "longueur_reponses": (128, 1536),
+    "proactif_rdv": (0, 180),
 }
 LIBELLES_BRIEFING = {
     "jamais": "jamais",
@@ -87,6 +94,11 @@ NOMS = {
     "dock": "masquer_dock", "masquer dock": "masquer_dock", "icone dock": "masquer_dock",
     "demarrage": "demarrage_session", "session": "demarrage_session", "ouverture de session": "demarrage_session",
     "demarrage session": "demarrage_session", "lancement auto": "demarrage_session",
+    "briefing auto": "proactif_briefing", "briefing automatique": "proactif_briefing",
+    "heure briefing": "proactif_briefing", "rendez vous": "proactif_rdv", "rdv": "proactif_rdv",
+    "avant rendez vous": "proactif_rdv", "pluie": "proactif_pluie", "parapluie": "proactif_pluie",
+    "taches": "rappel_taches", "rappel taches": "rappel_taches", "relance": "rappel_taches",
+    "relances": "rappel_taches", "relance taches": "rappel_taches",
     "discret": "demarrage_discret", "demarrage discret": "demarrage_discret", "sans fenetre": "demarrage_discret",
     "web": "recherche_web", "recherche web": "recherche_web", "recherche": "recherche_web",
     "actions": "actions_mac", "actions mac": "actions_mac",
@@ -170,7 +182,7 @@ class Parametres:
                 json.dump(donnees, fichier, ensure_ascii=False, indent=2)
                 fichier.write("\n")
             os.chmod(temporaire, 0o600)
-            os.replace(temporaire, self.chemin)
+            plateforme.remplacer(temporaire, self.chemin)
         except BaseException:
             if os.path.exists(temporaire):
                 os.unlink(temporaire)
@@ -205,6 +217,16 @@ class Parametres:
             nombre = max(bas, min(haut, nombre))
             return True, (round(nombre, 2) if isinstance(defaut, float) else int(nombre))
         texte = " ".join(str(valeur).split())[:80]
+        if cle == "proactif_briefing":
+            # « 8h », « 8:30 », « 08h30 » → « 08:30 » ; « non », « jamais », vide → pas de briefing automatique
+            simple = forme_simple(texte)
+            if simple in FAUX or simple in ("", "jamais", "aucun"):
+                return True, ""
+            import re
+            trouve = re.fullmatch(r"(\d{1,2})\s*(?:h|:)?\s*(\d{2})?\s*(?:h)?", texte.strip().lower())
+            if not trouve or int(trouve.group(1)) > 23 or int(trouve.group(2) or 0) > 59:
+                return False, "donne une heure (8h, 8:30) ou « non »"
+            return True, f"{int(trouve.group(1)):02d}:{int(trouve.group(2) or 0):02d}"
         if cle in CHOIX:
             simple = forme_simple(texte)
             texte = SYNONYMES.get(cle, {}).get(simple, simple)
@@ -269,22 +291,31 @@ class Parametres:
             ("agenda", oui_non[v["briefing_agenda"]], "rendez-vous du jour (app Calendrier)"),
             ("ville", v["briefing_ville"] or "(celle du cerveau)", "ville de la météo"),
             ("voix", oui_non[v["voix_active"]], "lire les réponses à voix haute"),
-            ("nom de voix", v["voix_nom"] or "(voix principale : Thomas)", "voix de macOS utilisée (/voix liste)"),
+            ("nom de voix", v["voix_nom"] or f"(voix principale : {plateforme.PROFIL.nom_voix_principale})",
+             f"{plateforme.VOIX_SYSTEME} utilisée (/voix liste)"),
             ("vitesse", str(v["voix_vitesse"]), "débit de la voix, de 120 à 320 (185 = naturel)"),
             ("départ", v["voix_depart"], "immediat (dès les premiers mots) ou phrase (à chaque fin de phrase)"),
-            ("écoute", v["ecoute_modele"], "reconnaissance du micro, sur le Mac : precis ou rapide (/écoute)"),
+            ("écoute", v["ecoute_modele"],
+             f"reconnaissance du micro, {plateforme.SUR_LA_MACHINE} : precis ou rapide (/écoute)"),
             ("envoi auto", oui_non[v["ecoute_envoi_auto"]], "application : le message dicté part tout seul"),
             ("raccourci", v["raccourci_parler"], "application : touches à maintenir pour parler, même en "
                                                  "arrière-plan (ctrl option espace, option espace, cmd shift espace, "
                                                  "ctrl espace, aucun)"),
-            ("arrière-plan", oui_non[v["arriere_plan"]], "application : reste active fenêtre fermée (barre des menus)"),
+            ("arrière-plan", oui_non[v["arriere_plan"]],
+             f"application : reste active fenêtre fermée ({plateforme.PROFIL.lieu_icone})"),
             ("dock", oui_non[v["masquer_dock"]], "en arrière-plan, cacher l'icône du Dock quand la fenêtre est fermée"),
-            ("démarrage", oui_non[v["demarrage_session"]], "s'ouvrir à l'ouverture de ta session macOS"),
-            ("discret", oui_non[v["demarrage_discret"]], "à l'ouverture de session : sans fenêtre (barre des menus)"),
+            ("démarrage", oui_non[v["demarrage_session"]], f"s'ouvrir à l'ouverture de {plateforme.PROFIL.session}"),
+            ("discret", oui_non[v["demarrage_discret"]],
+             f"à l'ouverture de session : sans fenêtre ({plateforme.PROFIL.lieu_icone})"),
+            ("tâches", oui_non[v["rappel_taches"]], "me relancer pour mes tâches (heure dite, point du jour)"),
+            ("briefing auto", v["proactif_briefing"] or "non", "le briefing arrive tout seul à cette heure-là (ex. 8h)"),
+            ("rendez-vous", f"{v['proactif_rdv']} min" if v["proactif_rdv"] else "non",
+             "prévenir avant un rendez-vous du Calendrier (ex. 15)"),
+            ("pluie", oui_non[v["proactif_pluie"]], "le matin, prévenir s'il risque de pleuvoir"),
             ("web", oui_non[v["recherche_web"]], "recherche sur Internet"),
-            ("actions", oui_non[v["actions_mac"]], "actions sur le Mac (apps, sites, son, minuteurs, rappels)"),
+            ("actions", oui_non[v["actions_mac"]], f"{plateforme.ACTIONS_COURT} (apps, sites, son, minuteurs, rappels)"),
             ("apprentissage", oui_non[v["apprentissage_auto"]], "proposer de retenir ce que tu dis de toi"),
-            ("conversation", oui_non[v["garder_conversation"]], "reprendre la conversation au lancement suivant"),
+            ("conversation", oui_non[v["garder_conversation"]], "garder les conversations d'un lancement à l'autre"),
             ("mémoire", oui_non[v["memoire_sur_disque"]], "démarrage rapide (lecture du modèle gardée sur le disque)"),
             ("créativité", str(v["temperature"]).replace(".", ","), "0 = précis, 1 = inventif (conseillé : 0,15)"),
             ("longueur", str(v["longueur_reponses"]), "longueur maximale d'une réponse, en tokens (128 à 1536)"),

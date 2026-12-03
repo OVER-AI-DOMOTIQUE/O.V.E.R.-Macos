@@ -27,6 +27,8 @@ import time
 
 import llama_cpp
 
+import plateforme
+
 VERSION_FORMAT = 1
 NOM_FICHIER = "memoire_modele.bin"
 NOM_CARTE = "memoire_modele.json"
@@ -175,8 +177,8 @@ class Sauvegarde:
                 json.dump(carte, fichier, indent=1)
             os.chmod(temporaire_carte, 0o600)
             # la carte est remplacée en dernier : une carte à jour désigne toujours un cache complet
-            os.replace(temporaire, chemin)
-            os.replace(temporaire_carte, chemin_carte)
+            plateforme.remplacer(temporaire, chemin)
+            plateforme.remplacer(temporaire_carte, chemin_carte)
         except OSError:
             return False
         self.derniere_empreinte = signature

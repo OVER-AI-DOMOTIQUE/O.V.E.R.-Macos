@@ -13,6 +13,8 @@ bash tests/lancer_tests.sh
 | `test_apercu.py` | l'aperçu de transcription ne retarde jamais la version finale |
 | `test_installation.py` | premier lancement de l'application : téléchargement du modèle (reprise, connexion coupée, fichier faux, disque plein, pause, fermeture), fichier déjà téléchargé (copie déposée par l'application dans `import/`, vérifiée puis déplacée) |
 | `test_voix_mac.py` | la voix de macOS (faux `say`) et les actions faites par l'application dans le bac à sable : son, ouvrir, notification, agenda et rappels du briefing, ouverture avec la session |
+| `test_plateforme.py` | ce qui dépend du système, au même endroit (`plateforme.py`) : textes du Mac inchangés, aucun « Mac » ni « ⌘ » avec les profils Windows et Linux, remplacement de fichier patient |
+| `test_mises_a_jour.py` | mises à jour hors App Store (Sparkle) et emballage complet du moteur : fiche et empreinte de Sparkle, clé publique, archive falsifiée refusée, clés de sécurité de `Info.plist`, notes de version, `web.config` du serveur, Sparkle absent des versions Xcode et App Store |
 | `test_ecoute_demarrage.py`, `test_serveur_ecoute.py` | l'écoute whisper.cpp et l'ouverture de session (`--complet`) |
 
 **Essais complets** (`bash tests/lancer_tests.sh --complet`) : il leur faut en plus

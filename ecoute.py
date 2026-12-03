@@ -35,8 +35,9 @@ import wave
 
 import reglages
 from voix import empreinte, taille_lisible, telecharger_fichier
+import plateforme
 
-SUR_MAC = sys.platform == "darwin"
+SUR_MAC = plateforme.SUR_MAC
 
 DOSSIER_PROJET = os.path.dirname(os.path.abspath(__file__))
 DOSSIER_ECOUTE = os.path.join(reglages.DOSSIER_DONNEES, "ecoute")   # avec tes données (voir reglages.py)
@@ -208,7 +209,7 @@ class MoteurEcoute:
         """Ce qu'il reste à installer : (liste lisible, taille approximative en Mo)."""
         morceaux, taille = [], 0
         if not self.moteur_installe():
-            morceaux.append("whisper.cpp (compilé sur ce Mac)")
+            morceaux.append(f"whisper.cpp (compilé sur {plateforme.CE_MACHINE})")
             taille += 10
         if not self.modele_installe(choix):
             info = self.modeles[self.choix_valide(choix)]

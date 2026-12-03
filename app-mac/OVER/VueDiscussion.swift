@@ -1,6 +1,7 @@
 // VueDiscussion.swift — la conversation et la barre de saisie avec le bouton Arrêter.
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct VueDiscussion: View {
     @EnvironmentObject private var moteur: Moteur
@@ -9,6 +10,7 @@ struct VueDiscussion: View {
     @State private var proposerInstallation = false    // micro pressé alors que l'écoute n'est pas installée
     @State private var derniereDuree = ""              // « transcrit en 1,8 s » (aide du bouton micro)
     @FocusState private var champActif: Bool
+    @State private var survolDocument = false              // un fichier glissé passe au-dessus de la discussion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,6 +31,8 @@ struct VueDiscussion: View {
                     lecteur.scrollTo("bas", anchor: .bottom)
                 }
             }
+            .overlay(survolDocument ? CadreDepot() : nil)
+            .onDrop(of: [.fileURL], isTargeted: $survolDocument, perform: deposer)
 
             if case .arrete(let raison) = moteur.etat {
                 BandeauArret(raison: raison)
@@ -64,8 +68,32 @@ struct VueDiscussion: View {
         }
     }
 
+    /// Un fichier déposé dans la discussion : O.V.E.R. le lit (un seul à la fois).
+    private func deposer(_ fournisseurs: [NSItemProvider]) -> Bool {
+        guard moteur.peutEnvoyer, let fournisseur = fournisseurs.first else { return false }
+        fournisseur.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { element, _ in
+            let url: URL?
+            if let donnees = element as? Data {
+                url = URL(dataRepresentation: donnees, relativeTo: nil)
+            } else {
+                url = element as? URL
+            }
+            guard let url = url else { return }
+            DispatchQueue.main.async { moteur.ouvrirDocument(url) }
+        }
+        return true
+    }
+
     private var barreDeSaisie: some View {
         HStack(spacing: 10) {
+            Button(action: moteur.choisirDocument) {
+                Image(systemName: "paperclip")
+                    .frame(width: 18, height: 18)
+            }
+            .buttonStyle(.borderless)
+            .disabled(!moteur.peutEnvoyer)
+            .help("Donner un document à lire : PDF, Word, texte… (⌘O), ou glisse-le dans la discussion")
+
             Button(action: basculerEcoute) {
                 boutonMicro
                     .frame(width: 18, height: 18)
@@ -263,5 +291,22 @@ struct BandeauArret: View {
         }
         .padding(12)
         .background(Palette.rouge.opacity(0.08))
+    }
+}
+
+/// Cadre affiché quand on glisse un fichier au-dessus de la discussion.
+struct CadreDepot: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Palette.sarcelle.opacity(0.12))
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Palette.sarcelle, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+            Label("Dépose ton document : je le lis sur ton Mac", systemImage: "doc.text.magnifyingglass")
+                .font(.headline)
+                .foregroundColor(Palette.sarcelle)
+        }
+        .padding(10)
+        .allowsHitTesting(false)
     }
 }

@@ -24,6 +24,10 @@ Modules :
   parametres.py  les choix de l'utilisateur (parametres.json)
   memoire_modele.py  la lecture du modèle gardée sur le disque (démarrage rapide)
   balises.py     les lignes [CERVEAU] / [RECHERCHE] que le modèle adresse au programme
+  conversations.py  les conversations gardées (une par fichier), avec la recherche
+  taches.py      la liste de tâches et ses échéances
+  documents.py   les documents ouverts (passages utiles, résumé par morceaux)
+  plateforme.py  ce qui dépend du système (mots, raccourcis, voix par défaut)
   reglages.py    tous les réglages
 
 Commandes pendant la discussion : /aide, /web, /cerveau (ajoute, modifie, oublie, vide,
@@ -52,6 +56,7 @@ except ImportError as erreur:
     print("Lance d'abord l'installation :  bash installer.sh")
     sys.exit(1)
 import identite
+import plateforme
 import reglages
 import web
 
@@ -106,7 +111,7 @@ def nombre_fr(valeur, decimales=1):
 # --- L'interface Terminal ------------------------------------------------------
 
 class InterfaceTerminal(noyau.Interface):
-    nom = "dans le Terminal du Mac"
+    nom = plateforme.INTERFACE_TERMINAL
 
     def __init__(self):
         self.reponse_en_cours = False
@@ -289,7 +294,7 @@ def main():
     if reglages.RECHERCHE_WEB:
         morceaux_mode.append("web")
     if reglages.ACTIONS_MAC:
-        morceaux_mode.append("actions sur le Mac")
+        morceaux_mode.append(plateforme.ACTIONS_COURT)
     morceaux_mode.append("voix (/voix)")
     mode = "  ·  ".join(morceaux_mode) if len(morceaux_mode) > 1 else "chat 100 % local"
     print()

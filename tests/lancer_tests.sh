@@ -4,7 +4,8 @@
 #  Usage :  bash tests/lancer_tests.sh             essais rapides (≈ 4 min) : commandes, paramètres,
 #                                                  sécurité, fichiers abîmés, protocole de l'app,
 #                                                  installation du modèle, voix de macOS et actions
-#                                                  faites par l'application (bac à sable)
+#                                                  faites par l'application (bac à sable), réglages
+#                                                  et garde-fous des mises à jour (Sparkle)
 #           bash tests/lancer_tests.sh --complet   + écoute whisper.cpp (voir tests/LISEZMOI.md)
 #           bash tests/lancer_tests.sh --emballe   les mêmes essais avec le Python et les scripts emballés
 #                                                  pour l'application (après bash app-mac/emballer.sh)
@@ -14,6 +15,7 @@
 set -uo pipefail
 ICI="$(cd "$(dirname "$0")" && pwd)"
 PROJET="$(dirname "$ICI")"
+RACINE="$PROJET"                      # le dossier du code source (app-mac, dependances…)
 COMPLET=0
 EMBALLE=0
 for option in "$@"; do
@@ -55,6 +57,8 @@ essai test_protocole.py "$PROJET"
 essai test_apercu.py "$PROJET"
 essai test_installation.py "$PROJET"
 essai test_voix_mac.py "$PROJET"
+essai test_plateforme.py "$PROJET"
+essai test_mises_a_jour.py "$RACINE"
 
 if [ "$COMPLET" = 1 ]; then
     WHISPER_CLI="${OVER_ESSAI_WHISPER_CLI:-$WHISPER_PAR_DEFAUT}"
